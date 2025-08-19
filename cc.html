@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Interactive Subject-wise PDF Library</title>
+  <style>
+    body {
+      font-family: "Segoe UI", sans-serif;
+      margin: 0;
+      background: #f4f6f9;
+      display: flex;
+      height: 100vh;
+    }
+    header {
+      background: #2d3748;
+      color: white;
+      padding: 15px;
+      text-align: center;
+    }
+    #sidebar {
+      width: 260px;
+      background: #2d3748;
+      color: white;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+    }
+    #sidebar h2 {
+      margin-top: 0;
+    }
+    .subject {
+      padding: 8px 12px;
+      margin: 5px 0;
+      background: #4a5568;
+      border-radius: 5px;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: 0.2s;
+    }
+    .subject:hover {
+      background: #718096;
+    }
+    .subject.active {
+      background: #63b3ed;
+    }
+    .subject button {
+      background: #e53e3e;
+      border: none;
+      color: white;
+      padding: 3px 7px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .subject button:hover {
+      background: #c53030;
+    }
+    #main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    #controls {
+      background: white;
+      padding: 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid #ccc;
+    }
+    #controls input[type="text"] {
+      padding: 6px;
+      flex: 1;
+    }
+    #pdfList {
+      padding: 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 15px;
+      overflow-y: auto;
+    }
+    .pdf-card {
+      background: white;
+      padding: 15px;
+      border-radius: 8px;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .pdf-card strong {
+      font-size: 14px;
+      margin-bottom: 10px;
+      display: block;
+      word-break: break-word;
+    }
+    .pdf-card button {
+      margin: 3px 0;
+      padding: 6px;
+      border: none;
+      cursor: pointer;
+      border-radius: 5px;
+      transition: 0.2s;
+    }
+    .open-btn { background: #48bb78; color: white; }
+    .delete-btn { background: #e53e3e; color: white; }
+    .open-btn:hover { background: #38a169; }
+    .delete-btn:hover { background: #c53030; }
+    .modal {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      background: rgba(0,0,0,0.6);
+      display: none;
+      justify-content: center;
+      align-items: center;
+      z-index: 10;
+    }
+    .modal-content {
+      background: white;
+      width: 80%;
+      height: 80%;
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .modal-header {
+      padding: 10px;
+      background: #2d3748;
+      color: white;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-header button {
+      background: #e53e3e;
+      border: none;
+      color: white;
+      padding: 5px 10px;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+    iframe {
+      flex: 1;
+      border: none;
+    }
+  </style>
+</head>
+<body>
+
+<div id="sidebar">
+  <h2>Subjects</h2>
+  <input type="text" id="subjectInput" placeholder="New Subject Name">
+  <button onclick="addSubject()">Add</button>
+  <div id="subjectList"></div>
+</div>
+
+<div id="main">
+  <header><h1> EXAM PDF Library</h1></header>
+  <div id="controls">
+    <input type="file" id="fileInput" accept="application/pdf" multiple>
+    <input type="text" id="searchInput" placeholder="Search PDFs...">
+    <button onclick="exportLibrary()">Export</button>
+    <input type="file" id="importInput" accept="application/json" style="display:none;">
+    <button onclick="document.getElementById('importInput').click()">Import</button>
+  </div>
+  <div id="pdfList"></div>
+</div>
+
+<!-- Modal Viewer -->
+<div id="pdfModal" class="modal">
+  <div class="modal-content">
+    <div class="modal-header">
+      <span id="modalTitle"></span>
+      <button onclick="closeModal()">Close</button>
+    </div>
+    <iframe id="pdfViewer"></iframe>
+  </div>
+</div>
+
+<script>
+  let db;
+  const DB_NAME = "pdfLibrary";
+  const SUBJECT_STORE = "subjects";
+  const PDF_STORE = "pdfs";
+  let activeSubject = "all";
+
+  const request = indexedDB.open(DB_NAME, 1);
+  request.onupgradeneeded = function(e) {
+    db = e.target.result;
+    db.createObjectStore(SUBJECT_STORE, { keyPath: "id" });
+    db.createObjectStore(PDF_STORE, { keyPath: "id" });
+  };
+  request.onsuccess = function(e) {
+    db = e.target.result;
+    loadSubjects();
+    loadPDFs();
+  };
+
+  // Subjects
+  function addSubject() {
+    const name = document.getElementById("subjectInput").value.trim();
+    if (!name) return;
+    const subj = { id: crypto.randomUUID(), name };
+    const tx = db.transaction(SUBJECT_STORE, "readwrite");
+    tx.objectStore(SUBJECT_STORE).put(subj);
+    tx.oncomplete = () => loadSubjects();
+    document.getElementById("subjectInput").value = "";
+  }
+
+  function loadSubjects() {
+    const tx = db.transaction(SUBJECT_STORE, "readonly");
+    tx.objectStore(SUBJECT_STORE).getAll().onsuccess = (e) => {
+      const list = document.getElementById("subjectList");
+      list.innerHTML = `<div class="subject ${activeSubject==='all'?'active':''}" onclick="setActive('all')">All</div>`;
+      e.target.result.forEach(s => {
+        list.innerHTML += `<div class="subject ${activeSubject===s.id?'active':''}">
+          <span onclick="setActive('${s.id}')">${s.name}</span>
+          <button onclick="deleteSubject('${s.id}')">X</button>
+        </div>`;
+      });
+    };
+  }
+
+  function setActive(id) {
+    activeSubject = id;
+    loadSubjects();
+    loadPDFs();
+  }
+
+  function deleteSubject(id) {
+    if (!confirm("Delete this subject and all its PDFs?")) return;
+    const tx1 = db.transaction(SUBJECT_STORE, "readwrite");
+    tx1.objectStore(SUBJECT_STORE).delete(id);
+
+    const tx2 = db.transaction(PDF_STORE, "readwrite");
+    tx2.objectStore(PDF_STORE).getAll().onsuccess = (e) => {
+      e.target.result
+        .filter(p => p.subjectId === id)
+        .forEach(p => tx2.objectStore(PDF_STORE).delete(p.id));
+    };
+
+    tx2.oncomplete = () => {
+      if (activeSubject === id) activeSubject = "all";
+      loadSubjects();
+      loadPDFs();
+    };
+  }
+
+  // PDFs
+  document.getElementById("fileInput").addEventListener("change", async (e) => {
+    if (activeSubject === "all") {
+      alert("Select a subject first!");
+      return;
+    }
+    for (let f of e.target.files) {
+      if (f.type !== "application/pdf") continue;
+      const pdf = {
+        id: crypto.randomUUID(),
+        name: f.name,
+        subjectId: activeSubject,
+        blob: await f.arrayBuffer()
+      };
+      const tx = db.transaction(PDF_STORE, "readwrite");
+      tx.objectStore(PDF_STORE).put(pdf);
+    }
+    loadPDFs();
+    e.target.value = "";
+  });
+
+  function loadPDFs() {
+    const search = document.getElementById("searchInput").value.toLowerCase();
+    const tx = db.transaction(PDF_STORE, "readonly");
+    tx.objectStore(PDF_STORE).getAll().onsuccess = (e) => {
+      const list = document.getElementById("pdfList");
+      list.innerHTML = "";
+      e.target.result
+        .filter(p => (activeSubject === "all" || p.subjectId === activeSubject))
+        .filter(p => p.name.toLowerCase().includes(search))
+        .forEach(p => {
+          list.innerHTML += `<div class="pdf-card">
+            <strong>${p.name}</strong>
+            <button class="open-btn" onclick="openPDF('${p.id}', '${p.name}')">Open</button>
+            <button class="delete-btn" onclick="deletePDF('${p.id}')">Delete</button>
+          </div>`;
+        });
+    };
+  }
+
+  document.getElementById("searchInput").addEventListener("input", loadPDFs);
+
+  function openPDF(id, name) {
+    const tx = db.transaction(PDF_STORE, "readonly");
+    tx.objectStore(PDF_STORE).get(id).onsuccess = (e) => {
+      const pdf = e.target.result;
+      const blob = new Blob([pdf.blob], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      document.getElementById("pdfViewer").src = url;
+      document.getElementById("modalTitle").textContent = name;
+      document.getElementById("pdfModal").style.display = "flex";
+    };
+  }
+
+  function closeModal() {
+    document.getElementById("pdfModal").style.display = "none";
+    document.getElementById("pdfViewer").src = "";
+  }
+
+  function deletePDF(id) {
+    const tx = db.transaction(PDF_STORE, "readwrite");
+    tx.objectStore(PDF_STORE).delete(id).onsuccess = () => loadPDFs();
+  }
+
+  // Export / Import
+  function exportLibrary() {
+    const tx1 = db.transaction(SUBJECT_STORE, "readonly").objectStore(SUBJECT_STORE).getAll();
+    const tx2 = db.transaction(PDF_STORE, "readonly").objectStore(PDF_STORE).getAll();
+    Promise.all([
+      new Promise(res => tx1.onsuccess = () => res(tx1.result)),
+      new Promise(res => tx2.onsuccess = () => res(tx2.result))
+    ]).then(([subjects, pdfs]) => {
+      const data = JSON.stringify({ subjects, pdfs });
+      const blob = new Blob([data], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "pdfLibrary.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  }
+
+  document.getElementById("importInput").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const text = await file.text();
+    try {
+      const data = JSON.parse(text);
+      data.subjects.forEach(s => {
+        db.transaction(SUBJECT_STORE, "readwrite").objectStore(SUBJECT_STORE).put(s);
+      });
+      data.pdfs.forEach(p => {
+        db.transaction(PDF_STORE, "readwrite").objectStore(PDF_STORE).put(p);
+      });
+      loadSubjects();
+      loadPDFs();
+      alert("Import successful!");
+    } catch {
+      alert("Invalid file!");
+    }
+    e.target.value = "";
+  });
+</script>
+
+</body>
+</html>
